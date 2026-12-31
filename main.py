@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import suppress
 
+from dotenv import dotenv_values
 from aiohttp import web, ClientSession, ClientTimeout, ClientError
 
 BASE = Path(__file__).resolve().parent / "static"
@@ -56,8 +57,16 @@ def welcome(name):
     }
 
 
+def read_config(path=BASE.parent / ".env"):
+    values = dotenv_values(path, encoding="utf-8-sig", interpolate=False)
+    env = {**{k: v for k, v in values.items() if v}, **os.environ}
+    if (values.get("DOMAIN") or "").strip():
+        env["DOMAIN"] = values["DOMAIN"]
+    return env
+
+
 def make_app(env=None, api=API):
-    env = os.environ if env is None else env
+    env = read_config() if env is None else env
     app = web.Application(client_max_size=262144)
 
     async def index(request):
@@ -75,7 +84,9 @@ def make_app(env=None, api=API):
     if token:
         name = env.get("MAX_BOT_NAME", "").strip().lstrip("@")
         secret = env.get("MAX_WEBHOOK_SECRET", "")
-        url = env.get("PUBLIC_URL", "").strip().rstrip("/")
+        url = env.get("DOMAIN", "").strip().rstrip("/")
+        if "://" not in url:
+            url = "https://" + url
         parsed = urlsplit(url)
         if (
             not name
@@ -85,10 +96,12 @@ def make_app(env=None, api=API):
             or parsed.path
             or parsed.query
             or parsed.fragment
-            or parsed.port
+            or ":" in parsed.netloc
+            or "@" in parsed.netloc
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+", parsed.netloc)
         ):
             raise ValueError(
-                "Проверьте MAX_BOT_NAME, PUBLIC_URL и MAX_WEBHOOK_SECRET по README.md"
+                "Проверьте MAX_BOT_NAME, DOMAIN и MAX_WEBHOOK_SECRET по README.md"
             )
         context = ssl.create_default_context()
         if env.get("MAX_CA_FILE"):
@@ -182,6 +195,7 @@ def make_app(env=None, api=API):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    env = read_config()
     web.run_app(
-        make_app(), host="0.0.0.0", port=int(os.getenv("PORT", "8080")), access_log=None
+        make_app(env), host="0.0.0.0", port=int(env.get("PORT", "8080")), access_log=None
     )
